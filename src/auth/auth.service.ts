@@ -1,0 +1,80 @@
+import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
+import { ConfigService } from '@nestjs/config';
+import * as argon2 from 'argon2';
+import * as crypto from 'node:crypto';
+import { PrismaService } from '../prisma/prisma.service';
+import type { AuthTokensDto } from '@senlabvisa/shared-types';
+
+@Injectable()
+export class AuthService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly jwt: JwtService,
+    private readonly config: ConfigService,
+  ) {}
+
+  async login(identifier: string, password: string): Promise<AuthTokensDto> {
+    const user = await this.prisma.user.findUnique({ where: { identifier } });
+    if (!user) throw new UnauthorizedException('Identifiants invalides');
+
+    const valid = await argon2.verify(user.passwordHash, password);
+    if (!valid) throw new UnauthorizedException('Identifiants invalides');
+
+    return this.issueTokens(user.id, user.role);
+  }
+
+  async refresh(refreshToken: string): Promise<AuthTokensDto> {
+    const payload = await this.verifyRefresh(refreshToken);
+    const tokenHash = this.hashToken(refreshToken);
+    const stored = await this.prisma.refreshToken.findUnique({ where: { tokenHash } });
+    if (!stored || stored.revoked || stored.expiresAt < new Date()) {
+      throw new UnauthorizedException('Refresh token invalide');
+    }
+
+    await this.prisma.refreshToken.update({
+      where: { id: stored.id },
+      data: { revoked: true },
+    });
+
+    return this.issueTokens(payload.sub, payload.role);
+  }
+
+  private async issueTokens(userId: string, role: string): Promise<AuthTokensDto> {
+    const accessTtl = Number(this.config.get('JWT_ACCESS_TTL') ?? 900);
+    const refreshTtl = Number(this.config.get('JWT_REFRESH_TTL') ?? 604800);
+
+    const accessToken = await this.jwt.signAsync(
+      { sub: userId, role },
+      { secret: this.config.getOrThrow('JWT_SECRET'), expiresIn: accessTtl },
+    );
+    const refreshToken = await this.jwt.signAsync(
+      { sub: userId, role, typ: 'refresh' },
+      { secret: this.config.getOrThrow('JWT_REFRESH_SECRET'), expiresIn: refreshTtl },
+    );
+
+    await this.prisma.refreshToken.create({
+      data: {
+        userId,
+        tokenHash: this.hashToken(refreshToken),
+        expiresAt: new Date(Date.now() + refreshTtl * 1000),
+      },
+    });
+
+    return { accessToken, refreshToken, expiresIn: accessTtl };
+  }
+
+  private async verifyRefresh(token: string): Promise<{ sub: string; role: string }> {
+    try {
+      return await this.jwt.verifyAsync(token, {
+        secret: this.config.getOrThrow('JWT_REFRESH_SECRET'),
+      });
+    } catch {
+      throw new UnauthorizedException('Refresh token invalide');
+    }
+  }
+
+  private hashToken(token: string): string {
+    return crypto.createHash('sha256').update(token).digest('hex');
+  }
+}
