@@ -21,7 +21,7 @@ export class AuthService {
     const valid = await argon2.verify(user.passwordHash, password);
     if (!valid) throw new UnauthorizedException('Identifiants invalides');
 
-    return this.issueTokens(user.id, user.role);
+    return this.issueTokens(user.id, user.role, user.schoolId ?? undefined, user.identifier);
   }
 
   async refresh(refreshToken: string): Promise<AuthTokensDto> {
@@ -37,21 +37,36 @@ export class AuthService {
       data: { revoked: true },
     });
 
-    return this.issueTokens(payload.sub, payload.role);
+    return this.issueTokens(payload.sub, payload.role, payload.schoolId, payload.identifier);
   }
 
-  private async issueTokens(userId: string, role: string): Promise<AuthTokensDto> {
+  private async issueTokens(
+    userId: string,
+    role: string,
+    schoolId?: string,
+    identifier?: string,
+  ): Promise<AuthTokensDto> {
     const accessTtl = Number(this.config.get('JWT_ACCESS_TTL') ?? 900);
     const refreshTtl = Number(this.config.get('JWT_REFRESH_TTL') ?? 604800);
 
-    const accessToken = await this.jwt.signAsync(
-      { sub: userId, role },
-      { secret: this.config.getOrThrow('JWT_SECRET'), expiresIn: accessTtl },
-    );
-    const refreshToken = await this.jwt.signAsync(
-      { sub: userId, role, typ: 'refresh' },
-      { secret: this.config.getOrThrow('JWT_REFRESH_SECRET'), expiresIn: refreshTtl },
-    );
+    const accessPayload: Record<string, unknown> = { sub: userId, role };
+    const refreshPayload: Record<string, unknown> = { sub: userId, role, typ: 'refresh' };
+    if (schoolId) {
+      accessPayload.schoolId = schoolId;
+      refreshPayload.schoolId = schoolId;
+    }
+    if (identifier) {
+      accessPayload.identifier = identifier;
+      refreshPayload.identifier = identifier;
+    }
+    const accessToken = await this.jwt.signAsync(accessPayload, {
+      secret: this.config.getOrThrow('JWT_SECRET'),
+      expiresIn: accessTtl,
+    });
+    const refreshToken = await this.jwt.signAsync(refreshPayload, {
+      secret: this.config.getOrThrow('JWT_REFRESH_SECRET'),
+      expiresIn: refreshTtl,
+    });
 
     await this.prisma.refreshToken.create({
       data: {
@@ -64,7 +79,9 @@ export class AuthService {
     return { accessToken, refreshToken, expiresIn: accessTtl };
   }
 
-  private async verifyRefresh(token: string): Promise<{ sub: string; role: string }> {
+  private async verifyRefresh(
+    token: string,
+  ): Promise<{ sub: string; role: string; schoolId?: string; identifier?: string }> {
     try {
       return await this.jwt.verifyAsync(token, {
         secret: this.config.getOrThrow('JWT_REFRESH_SECRET'),
