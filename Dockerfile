@@ -11,13 +11,13 @@ WORKDIR /workspace
 # Shared types — copie + build (créé le dist/ requis par le service)
 COPY sen-lab-shared-types ./sen-lab-shared-types
 WORKDIR /workspace/sen-lab-shared-types
-RUN pnpm install --no-frozen-lockfile
+RUN pnpm install --no-frozen-lockfile --prod=false
 RUN pnpm build
 
 # Service
 COPY sen-lab-auth-service /workspace/sen-lab-auth-service
 WORKDIR /workspace/sen-lab-auth-service
-RUN pnpm install --no-frozen-lockfile
+RUN pnpm install --no-frozen-lockfile --prod=false
 RUN pnpm prisma:generate
 RUN pnpm build
 
