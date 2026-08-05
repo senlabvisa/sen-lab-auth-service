@@ -1,10 +1,27 @@
+// Deux schémas, et c'est délibéré.
+//
+// `users` est la table PARTAGÉE : users-service en est propriétaire, auth-service
+// s'y connecte pour vérifier les identifiants. Les deux services la décrivent à
+// l'identique, donc leurs `prisma db push` produisent le même résultat.
+//
+// `refresh_tokens` en revanche n'appartient QU'À l'authentification. Tant qu'elle
+// vivait dans `public`, le `db push --accept-data-loss` de users-service — qui
+// ignore son existence — la supprimait à chaque démarrage, et la connexion
+// tombait en 500. Elle est donc isolée dans `auth_svc`, hors de portée : Prisma
+// ne touche qu'aux schémas déclarés dans son propre `datasource`.
+//
+// C'est la convention déjà suivie par les autres services (schools_svc,
+// attempts_svc, classes_svc, simulations_svc).
+
 generator client {
-  provider = "prisma-client-js"
+  provider        = "prisma-client-js"
+  previewFeatures = ["multiSchema"]
 }
 
 datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
+  schemas  = ["public", "auth_svc"]
 }
 
 enum Role {
@@ -12,6 +29,8 @@ enum Role {
   teacher
   admin
   sysadmin
+
+  @@schema("public")
 }
 
 model User {
@@ -30,6 +49,7 @@ model User {
   refreshTokens RefreshToken[]
 
   @@map("users")
+  @@schema("public")
 }
 
 model RefreshToken {
@@ -44,4 +64,5 @@ model RefreshToken {
 
   @@index([userId])
   @@map("refresh_tokens")
+  @@schema("auth_svc")
 }
