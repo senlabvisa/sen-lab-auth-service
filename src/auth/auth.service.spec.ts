@@ -51,4 +51,20 @@ describe('AuthService', () => {
     expect(tokens.refreshToken).toBeDefined();
     expect(tokens.expiresIn).toBe(900);
   });
+
+  // Régression : deux connexions du même compte dans la même seconde
+  // (double-clic, ou toute une classe sur le compte de démo) produisaient
+  // un refresh token identique -> violation d'unicité sur tokenHash -> 500.
+  it('issues distinct refresh tokens for simultaneous logins of the same user', async () => {
+    const hash = await argon2.hash('admin123');
+    const user = { id: 'u1', identifier: 'admin', passwordHash: hash, role: 'admin' };
+    prismaMock.user.findUnique.mockResolvedValue(user);
+    prismaMock.refreshToken.create.mockResolvedValue({});
+
+    const [a, b] = await Promise.all([service.login('admin', 'admin123'), service.login('admin', 'admin123')]);
+
+    expect(a.refreshToken).not.toBe(b.refreshToken);
+    const hashes = prismaMock.refreshToken.create.mock.calls.map((c) => c[0].data.tokenHash);
+    expect(new Set(hashes).size).toBe(2);
+  });
 });

@@ -63,9 +63,13 @@ export class AuthService {
       secret: this.config.getOrThrow('JWT_SECRET'),
       expiresIn: accessTtl,
     });
+    // jwtid (claim `jti`) unique : sans lui, deux connexions du même compte dans
+    // la même seconde signaient un token identique (même payload, même iat) et
+    // l'insertion violait l'unicité de tokenHash (erreur 500 au login).
     const refreshToken = await this.jwt.signAsync(refreshPayload, {
       secret: this.config.getOrThrow('JWT_REFRESH_SECRET'),
       expiresIn: refreshTtl,
+      jwtid: crypto.randomUUID(),
     });
 
     await this.prisma.refreshToken.create({
